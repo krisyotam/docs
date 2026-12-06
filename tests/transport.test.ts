@@ -4,7 +4,7 @@ import tls from 'node:tls'
 import { MockAgent } from 'undici/index.js'
 import { createGateway } from '@ai-sdk/gateway'
 import { createMCPClient } from '@ai-sdk/mcp'
-import { createTransportFetch, isExternalMcpUrl, secureFetch } from '../layer/utils/transport.ts'
+import { createSecureDispatcher, createTransportFetch, getProxyUrl, isExternalMcpUrl } from '../layer/utils/transport.ts'
 
 afterEach(() => mock.restoreAll())
 
@@ -24,12 +24,59 @@ test('real connector receives a TLS 1.3 hybrid-only policy without sending traff
     seen.push(options)
     throw new Error('synthetic connector stop')
   })
-  await assert.rejects(secureFetch('https://transport.example/policy'))
+  const dispatcher = createSecureDispatcher(() => undefined)
+  await assert.rejects(createTransportFetch(dispatcher)('https://transport.example/policy'))
   assert.equal(seen.length, 1)
   assert.equal(seen[0]!.minVersion, 'TLSv1.3')
   assert.equal(seen[0]!.maxVersion, 'TLSv1.3')
   assert.equal(seen[0]!.ecdhCurve, 'X25519MLKEM768')
   assert.equal(seen[0]!.rejectUnauthorized, true)
+  await dispatcher.close()
+})
+
+test('proxy routing uses only synthetic settings and preserves bypass rules', () => {
+  const env = { HTTP_PROXY: 'http://proxy.example', HTTPS_PROXY: 'https://secure-proxy.example', ALL_PROXY: 'http://fallback.example' }
+  assert.equal(getProxyUrl(new URL('https://docs.example'), env)?.hostname, 'secure-proxy.example')
+  assert.equal(getProxyUrl(new URL('http://docs.example'), env)?.hostname, 'proxy.example')
+  assert.equal(getProxyUrl(new URL('https://docs.example'), { ALL_PROXY: env.ALL_PROXY })?.hostname, 'fallback.example')
+  for (const [target, noProxy] of [['https://sub.docs.example', '.docs.example'], ['https://docs.example:8443', 'docs.example:8443'], ['https://10.1.2.3', '10.0.0.0/8'], ['https://[fd00::1]', 'fd00::/8'], ['https://[::1]', '[::1]'], ['https://docs.example', '*']]) {
+    assert.equal(getProxyUrl(new URL(target!), { ...env, NO_PROXY: noProxy }), undefined)
+  }
+  assert.equal(getProxyUrl(new URL('https://docs.example'), { ...env, NO_PROXY: 'docs.example:8443' })?.hostname, 'secure-proxy.example')
+  assert.equal(getProxyUrl(new URL('https://docs.example'), { HTTPS_PROXY: 'socks5://ignored.example' }), undefined)
+})
+
+test('HTTPS proxy connector also receives the strict TLS policy without traffic', async () => {
+  const seen: tls.ConnectionOptions[] = []
+  mock.method(tls, 'connect', (options: tls.ConnectionOptions) => {
+    seen.push(options)
+    throw new Error('synthetic proxy connector stop')
+  })
+  const dispatcher = createSecureDispatcher(() => new URL('https://fixture:synthetic@proxy.example'))
+  await assert.rejects(createTransportFetch(dispatcher)('https://transport.example/proxy'))
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0]!.host, 'proxy.example')
+  assert.equal(seen[0]!.minVersion, 'TLSv1.3')
+  assert.equal(seen[0]!.ecdhCurve, 'X25519MLKEM768')
+  assert.equal(seen[0]!.rejectUnauthorized, true)
+  await dispatcher.close()
+})
+
+test('Bun URL Basic auth is preserved without overriding explicit authorization', async () => {
+  const agent = new MockAgent()
+  agent.disableNetConnect()
+  const request = createTransportFetch(agent)
+  if (process.versions.bun) {
+    agent.get('https://docs.example').intercept({ path: '/basic', headers: { authorization: `Basic ${Buffer.from('fixture:synthetic').toString('base64')}` } }).reply(200, 'ok')
+    assert.equal(await (await request('https://fixture:synthetic@docs.example/basic')).text(), 'ok')
+    agent.get('https://docs.example').intercept({ path: '/explicit', headers: { authorization: 'Bearer synthetic-token' } }).reply(200, 'explicit')
+    assert.equal(await (await request('https://fixture:synthetic@docs.example/explicit', { headers: { authorization: 'Bearer synthetic-token' } })).text(), 'explicit')
+  }
+  else {
+    await assert.rejects(request('https://fixture:synthetic@docs.example/basic'))
+  }
+  agent.assertNoPendingInterceptors()
+  await agent.close()
 })
 
 test('fetch preserves SDK method, headers, body and safe redirects', async () => {
