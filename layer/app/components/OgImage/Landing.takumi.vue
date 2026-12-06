@@ -13,10 +13,16 @@ async function fetchLogoSvg(path?: string): Promise<string> {
   try {
     const { url: siteUrl } = useSiteConfig()
     const url = path.startsWith('http') ? path : `${siteUrl}${path}`
-    const svg = await $fetch<string>(url, { responseType: 'text' })
+    const fetchLogo = import.meta.server
+      ? $fetch.create({}, { fetch: (await import('../../../utils/transport')).secureFetch })
+      : $fetch
+    const svg = await fetchLogo<string>(url, { responseType: 'text' })
     return svg.replace('<svg', '<svg width="48" height="48"')
   }
   catch {
+    if (import.meta.server) {
+      console.warn('Docus could not fetch the OG logo; remote HTTPS requires TLS 1.3 and X25519MLKEM768.')
+    }
     return ''
   }
 }

@@ -2,6 +2,8 @@ import { streamText, convertToModelMessages, isStepCount, smoothStream, toUIMess
 import type { ToolSet } from 'ai'
 import { createMCPClient } from '@ai-sdk/mcp'
 import type { H3Event } from 'h3'
+import { createGateway } from '@ai-sdk/gateway'
+import { isExternalMcpUrl, secureFetch } from '../../../../../utils/transport'
 
 const MAX_STEPS = 10
 
@@ -68,7 +70,7 @@ export default defineEventHandler(async (event) => {
   const siteName = siteConfig.name || 'Documentation'
 
   const mcpServer = config.assistant.mcpServer
-  const isExternalUrl = mcpServer.startsWith('http://') || mcpServer.startsWith('https://')
+  const isExternalUrl = isExternalMcpUrl(mcpServer)
   const baseURL = config.app?.baseURL?.replace(/\/$/, '') || ''
 
   const abortController = new AbortController()
@@ -79,12 +81,14 @@ export default defineEventHandler(async (event) => {
     transport = {
       type: 'http',
       url: mcpServer,
+      fetch: secureFetch,
     }
   }
   else if (import.meta.dev) {
     transport = {
       type: 'http',
       url: `http://localhost:3000${baseURL}${mcpServer}`,
+      fetch: secureFetch,
     }
   }
   else {
@@ -101,7 +105,7 @@ export default defineEventHandler(async (event) => {
   const closeMcp = () => event.waitUntil(httpClient.close())
 
   const result = streamText({
-    model: config.assistant.model,
+    model: createGateway({ fetch: secureFetch })(config.assistant.model),
     maxOutputTokens: 8000,
     maxRetries: 2,
     abortSignal: abortController.signal,

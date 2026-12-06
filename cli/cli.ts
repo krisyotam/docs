@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { defineCommand, runMain } from 'citty'
 import type { CLIOptions } from './types'
+import { secureFetch } from '../layer/utils/transport'
 
 export function createCLI(opts: CLIOptions) {
   const main = defineCommand({
@@ -31,8 +32,16 @@ export function createCLI(opts: CLIOptions) {
         throw new Error('Invalid template')
       }
 
-      const { runCommand } = await import('@nuxt/cli')
-      await runCommand('init', [dir, '-t', `gh:nuxt-content/docus/.starters/${template}`])
+      // Giget 3.3.1 uses global fetch without a per-download transport hook.
+      const originalFetch = globalThis.fetch
+      globalThis.fetch = secureFetch
+      try {
+        const { runCommand } = await import('@nuxt/cli')
+        await runCommand('init', [dir, '-t', `gh:nuxt-content/docus/.starters/${template}`])
+      }
+      finally {
+        globalThis.fetch = originalFetch
+      }
     },
   })
 

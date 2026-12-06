@@ -53,5 +53,5 @@
     "better-sqlite3",
     "sharp"
   ],
-  "packageManager": "bun@1.3.13"
+  "packageManager": "bun@1.4.5"
 }

@@ -16,7 +16,7 @@ This is its own project. It does not track or merge upstream.
 
 ## Requirements
 
-- [Bun](https://bun.sh) 1.3+
+- [Bun](https://bun.sh) 1.4.5+ (TLS group enforcement for remote HTTPS)
 
 ## Quick start
 
